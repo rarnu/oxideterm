@@ -403,6 +403,30 @@ mod tests {
 
         listener.send_event(AlacEvent::Wakeup);
         assert!(matches!(event_rx.try_recv(), Ok(AlacEvent::Wakeup)));
+
+        // Activity-only observers must still wake for state changes while an
+        // earlier event_rx wakeup remains unconsumed.
+        listener.send_event(AlacEvent::Wakeup);
+        listener.send_event(AlacEvent::Wakeup);
+        let activity = event_rx.activity_receiver();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(500), activity.notified())
+                    .await
+                    .expect("initial activity notification")
+            );
+            listener.send_event(AlacEvent::Wakeup);
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(500), activity.notified())
+                    .await
+                    .expect("activity notification while wakeup is unconsumed")
+            );
+        });
+        assert!(matches!(event_rx.try_recv(), Ok(AlacEvent::Wakeup)));
+        assert!(matches!(
+            event_rx.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Empty)
+        ));
     }
 
     #[test]

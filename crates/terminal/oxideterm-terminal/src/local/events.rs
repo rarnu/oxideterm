@@ -100,22 +100,18 @@ impl EventListener for LocalEventListener {
             return;
         }
         let is_wakeup = matches!(event, AlacEvent::Wakeup);
-        if is_wakeup
+        let duplicate_wakeup = is_wakeup
             && self
                 .wakeup_pending
-                .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            return;
-        }
-
-        if self.tx.send(event).is_err() && is_wakeup {
+                .swap(true, std::sync::atomic::Ordering::AcqRel);
+        if !duplicate_wakeup && self.tx.send(event).is_err() && is_wakeup {
             // A disconnected receiver must not leave cloned listeners permanently muted.
             self.wakeup_pending
                 .store(false, std::sync::atomic::Ordering::Release);
-        } else {
-            // Terminal protocol events are consumed by the pane owner, so wake it after publish.
-            self.activity.notify();
         }
+        // Coalescing event_rx wakeups must not starve activity-only observers while
+        // an earlier wakeup event remains unconsumed.
+        self.activity.notify();
     }
 }
 
